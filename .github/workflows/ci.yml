@@ -1,0 +1,35 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+      - name: Vet
+        run: go vet ./...
+      - name: Tests (in-memory store)
+        run: go test -race -count=1 ./...
+      - name: Start MongoDB replica set
+        run: |
+          docker run -d --name mongo -p 27017:27017 mongo:7 --replSet rs0 --bind_ip_all
+          for i in $(seq 1 30); do docker exec mongo mongosh --quiet --eval "try{rs.status().ok}catch(e){rs.initiate({_id:'rs0',members:[{_id:0,host:'localhost:27017'}]}).ok}" && break; sleep 2; done
+      - name: Tests (real MongoDB, transactions on)
+        env:
+          TEST_MONGO_URI: mongodb://localhost:27017/?replicaSet=rs0&directConnection=true
+        run: go test -count=1 ./internal/service/
+      - name: OpenAPI is up to date
+        run: |
+          go run ./cmd/openapi > /tmp/openapi.json
+          diff -q /tmp/openapi.json api/openapi.json
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t florist-api .
